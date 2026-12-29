@@ -15,8 +15,10 @@ The numbers, and the step that teaches each:
 """
 
 import json
+import math
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from typing import Literal
 
@@ -72,8 +74,15 @@ WORDS = {"at_least": "at least", "at_most": "at most"}
 
 
 def number(value: float) -> str:
-    """A number as a report writes it: 0.85, 500, 0."""
-    return f"{value:g}"
+    """A number as a report writes it: 0.85, 500, 0. Up to 6 significant figures, cut off after the sixth, not
+    rounded, so 0.8499999 is written 0.849999, never the 0.85 it is below; and never in powers of ten, so
+    0.00000499998 is not 4.99998e-06."""
+    if value == 0 or not math.isfinite(value):
+        return f"{value:g}"
+    exact = Decimal(repr(value))
+    cut = exact.quantize(Decimal(1).scaleb(exact.adjusted() - 5), rounding=ROUND_DOWN)
+    text = f"{cut:f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def criteria_problems(criteria: Sequence[Criterion]) -> list[str]:
