@@ -259,7 +259,7 @@ def test_a_recall_a_hair_under_its_target_is_not_written_as_the_target():
 
 
 def test_a_leak_rate_under_one_in_10000_is_written_in_full():
-    records = [made(leaked=("CAB-2026-11-07-06",)), *[made() for _ in range(200_000)]]
+    records = [made(leaked=("CAB-2026-11-07-06",))] + [made()] * 200_000
     note = handover_note(records, verdicts(CRITERIA, measure(records)))
     assert "- leak_rate/resident: measured 0.00000499997, agreed at most 0" in note.splitlines()
 
