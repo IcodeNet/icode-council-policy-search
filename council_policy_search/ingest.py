@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
+from council_policy_search.brief import number
 from council_policy_search.connector import Access, Batch, Change, Connector, ResyncRequired, SourceDocument
 from council_policy_search.database import Connection, database_url, fresh_schema
 from council_policy_search.library import SOURCES, Document, create_schema, store_document, withdraw
@@ -247,7 +248,8 @@ def freshness_alerts(conn: Connection, now: datetime, limit_minutes: int) -> lis
       synced".
     - A store last synced more than `limit_minutes` before `now`, counted exactly, never rounded first, so that this
       alert and step 8.5's sign-off agree: "<store>: last synced <minutes> minutes ago, the agreed limit is
-      <limit_minutes>", with the minutes written as f"{minutes:g}" (95, or 60.0167 for 60 minutes and 1 second).
+      <limit_minutes>", with the minutes written by `number(minutes, "at_most")`, rounded up, away from the pass:
+      95, 60.0167 for 60 minutes and 1 second, and 60.0001 for 60 minutes and 1 microsecond, never 60.
       Exactly the limit is in time.
     """
     rows: dict[str, datetime | None] = dict(conn.execute("SELECT source, synced_at FROM syncs").fetchall())
@@ -259,7 +261,9 @@ def freshness_alerts(conn: Connection, now: datetime, limit_minutes: int) -> lis
             continue
         minutes = (now - synced) / timedelta(minutes=1)
         if minutes > limit_minutes:
-            alerts.append(f"{source}: last synced {minutes:g} minutes ago, the agreed limit is {limit_minutes}")
+            alerts.append(
+                f"{source}: last synced {number(minutes, 'at_most')} minutes ago, the agreed limit is {limit_minutes}"
+            )
     return alerts
 
 
