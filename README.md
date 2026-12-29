@@ -129,7 +129,7 @@ It is the search, the ingestion and the evidence a council signs. It is kept sma
 2. Put your own audiences and groups in `library.py` (`AUDIENCES`) and `brief.py` (`AUDIENCES`), and map your directory's groups to them.
 3. Replace the recorded feeds with real connectors that meet the contract in `connector.py`, and the stand-ins with real models.
 4. Run the loader and the service as the two roles above, never as a superuser.
-5. Write your own golden set from the questions your residents and staff ask, judged by your officers, and run the evidence pack on your own server before anyone signs.
+5. Write your own golden set from the questions your residents and staff ask, judged by your officers, and run the evidence pack on your own server before anyone signs. The evidence pack makes a schema of its own, loads the library into it and searches as `council_search`, so neither the loader nor `council_web` can run it: run it as an administrator, on a copy of the council's server, so that its latency is the server's own.
 
 Committee papers can hold personal and commercially confidential information. Agree with your data protection officer what the search may index, where the model runs and what it is sent. Never put real council data in this repository.
 
@@ -141,7 +141,8 @@ The code is the course's solution for each step, with these changes, tested in [
 - **One copy of the criteria checks.** The course's step 8.5 carries its own copy of step 8.1's `verdicts` and `sign_off`; here `evidence.py` uses `brief.py`'s.
 - **A service that runs from the environment.** `app_from_environment` builds the service from `COUNCIL_DATABASE_URL` and `COUNCIL_SIGNING_KEY`, for uvicorn, and refuses to start without a key or with one too short. `python -m council_policy_search.library` loads the library into the `public` schema once; it changes the server's own tables, so it is run by hand, not by the tests.
 - **The evidence pack writes `cases.jsonl` in the current folder**, not beside the code, so that it never lands inside the installed package; `.gitignore` leaves it out of the repository.
-- **Tests of each lock on its own, and of the service's role**, in [`tests/test_locks.py`](tests/test_locks.py). The course tests the filter, row-level security and the token checks in its Modules 2 and 5; this project stands on its own, so it tests them here too.
+- **Freshness under a minute is also given in seconds** in the handover note, as "0.5 (30 seconds)", because a fresh run's 0.001 minutes is hard to read.
+- **Tests of each lock on its own, and of the service's role**, in [`tests/test_locks.py`](tests/test_locks.py). The filter is tested in both branches of the hybrid query, with questions each branch would answer with a restricted paper if its filter were missing. The course tests the filter, row-level security and the token checks in its Modules 2 and 5; this project stands on its own, so it tests them here too.
 - **Shared parts without the course's sample data.** `models.py` and `stand_ins.py` are the course's `answers.py` and `search_store.py` without the sample passages and council of Modules 5 and 6.
 
 ## Where it fits

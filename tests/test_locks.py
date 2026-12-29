@@ -30,6 +30,18 @@ def schema_of(conn):
     return conn.execute("SELECT current_schema()").fetchone()[0]
 
 
+# Questions that each branch of the hybrid query would answer with a paper a resident may not see, were its filter
+# missing: words and reference numbers for the word (full-text) branch, and a question by meaning for the vector one.
+UNFILTERED_LEAKS = ["depot sale", "CAB-2026-11-07-06", "DRAFT-WST-005", "HR-POL-021", DEPOT]
+
+
+@pytest.mark.parametrize("question", UNFILTERED_LEAKS)
+def test_the_filter_alone_keeps_a_resident_to_public_papers_in_both_branches(db, question):
+    # Outside as_person the connection's own user bypasses row-level security: only the filter in the query is left.
+    found = {p.document for p in search(db, AUDIENCES["resident"], question, 10)}
+    assert found.isdisjoint(NOT_PUBLIC), question
+
+
 def test_the_filter_alone_keeps_a_resident_to_public_papers(db):
     # Outside as_person the connection's own user bypasses row-level security: only the filter in the query is left.
     found = {p.document for p in search(db, AUDIENCES["resident"], DEPOT, 10)}

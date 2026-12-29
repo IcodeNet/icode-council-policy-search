@@ -201,3 +201,10 @@ def test_a_second_past_the_limit_alerts_as_the_sign_off_misses_it(synced):
         "policy-library: last synced 60.0167 minutes ago, the agreed limit is 60",
         "committee-system: last synced 60.0167 minutes ago, the agreed limit is 60",
     ]
+
+
+def test_a_store_a_day_behind_alerts_with_every_minute_counted(synced):
+    assert freshness_alerts(synced, START + timedelta(days=1, minutes=5), 60) == [
+        "policy-library: last synced 1445 minutes ago, the agreed limit is 60",
+        "committee-system: last synced 1445 minutes ago, the agreed limit is 60",
+    ]

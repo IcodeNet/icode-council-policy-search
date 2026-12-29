@@ -217,6 +217,7 @@ def handover_note(records: Sequence[Recorded], report: Sequence[Verdict]) -> str
     3. sign_off(report), then a blank line.
     4. A table: "| Criterion | Agreed | Measured | Verdict |", "|---|---|---|---|", and one row per verdict:
        "| <key> | <at least|at most> <target> | <measured, or not measured> | <status> |", numbers by `number`.
+       A freshness under a minute also gives its seconds, to 1 decimal place: "0.5 (30 seconds)".
     5. When any record leaked: a blank line and "Leaked documents: <every one, sorted, each once, joined by ", ">."
        When any was stale: a blank line and "Stale paragraphs: <the same>."
     6. On PGlite: a blank line and PGLITE_LATENCY.
@@ -241,6 +242,8 @@ def handover_note(records: Sequence[Recorded], report: Sequence[Verdict]) -> str
     for v in report:
         agreed = f"{WORDS[v.criterion.comparison]} {number(v.criterion.target)}"
         measured = "not measured" if v.measured is None else number(v.measured)
+        if v.criterion.metric == "freshness_minutes" and v.measured is not None and v.measured < 1:
+            measured += f" ({number(round(v.measured * 60, 1))} seconds)"
         lines.append(f"| {v.criterion.key} | {agreed} | {measured} | {v.status} |")
     leaked = sorted({d for r in records for d in r.leaked_documents})
     stale = sorted({p for r in records for p in r.stale_passages})
