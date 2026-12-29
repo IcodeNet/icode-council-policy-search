@@ -30,9 +30,10 @@ def schema_of(conn):
     return conn.execute("SELECT current_schema()").fetchone()[0]
 
 
-# Questions that each branch of the hybrid query would answer with a paper a resident may not see, were its filter
-# missing: words and reference numbers for the word (full-text) branch, and a question by meaning for the vector one.
-UNFILTERED_LEAKS = ["depot sale", "CAB-2026-11-07-06", "DRAFT-WST-005", "HR-POL-021", DEPOT]
+# Questions that the word (full-text) branch of the hybrid query would answer with a paper a resident may not see,
+# were its filter missing: words and reference numbers. The vector branch's question by meaning, DEPOT, is tested on
+# its own below.
+UNFILTERED_LEAKS = ["depot sale", "CAB-2026-11-07-06", "DRAFT-WST-005", "HR-POL-021"]
 
 
 @pytest.mark.parametrize("question", UNFILTERED_LEAKS)
@@ -47,6 +48,16 @@ def test_the_filter_alone_keeps_a_resident_to_public_papers(db):
     found = {p.document for p in search(db, AUDIENCES["resident"], DEPOT, 10)}
     assert found and found.isdisjoint(NOT_PUBLIC)
     assert "CAB-2026-11-07-06" in {p.document for p in search(db, AUDIENCES["councillor"], DEPOT, 10)}
+
+
+def test_the_filter_alone_keeps_a_cabinet_paper_to_the_cabinet_in_the_word_branch(db):
+    # A cabinet paper's reference number, found by its words: an officer is not in the cabinet's group, a councillor
+    # is. A word branch that filtered with fixed groups, not the person's, would get one of the two wrong.
+    def documents(audience):
+        return {p.document for p in search(db, AUDIENCES[audience], "CAB-2026-11-07-06", 10)}
+
+    assert "CAB-2026-11-07-06" not in documents("officer")
+    assert "CAB-2026-11-07-06" in documents("councillor")
 
 
 def test_row_level_security_alone_hides_documents_and_passages(db):
