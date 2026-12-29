@@ -1,11 +1,13 @@
 """Tests of each lock on its own, and of the roles a council runs the service with (README.md, "Use it for your own
 council"). The course tests these parts in its Modules 2 and 5; this project stands on its own, so it tests them too."""
 
+import secrets
 from datetime import UTC, datetime
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from pgvector.psycopg import register_vector
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
@@ -62,20 +64,56 @@ def test_a_token_whose_group_names_are_not_the_councils_is_refused_with_401(db, 
     assert response.json() == {"detail": INVALID}
 
 
-def test_the_service_runs_as_a_role_that_can_only_become_council_search(db, database):
-    # The role README.md names: it logs in, holds no rights of its own, and may only SET ROLE council_search.
-    db.execute(
-        "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'council_web') THEN "
-        "CREATE ROLE council_web LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE; END IF; END $$"
-    )
-    db.execute("GRANT council_search TO council_web")
-    web = make_conninfo(database, user="council_web")
-    with psycopg.connect(web, autocommit=True) as alone:
-        alone.execute(sql.SQL("SET search_path TO {}, public").format(sql.Identifier(schema_of(db))))
-        # Without the schema's USAGE, PostgreSQL does not even say the table exists.
+@pytest.fixture
+def roles(conn, database):
+    """The two roles README.md describes, made for one test with passwords of their own and dropped afterwards: the
+    loader, which may write past row-level security and create tables in the test's schema, and the service's role,
+    which may only become council_search. A server that trusts local logins ignores the passwords; one that checks
+    them gets them in each role's connection string."""
+    schema = schema_of(conn)
+    names = {"loader": f"council_loader_{schema[-8:]}", "web": f"council_web_{schema[-8:]}"}
+    passwords = {who: secrets.token_urlsafe(24) for who in names}
+    powers = {
+        "loader": "LOGIN BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE",
+        "web": "LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE",
+    }
+    try:
+        for who, name in names.items():
+            create = sql.SQL("CREATE ROLE {} " + powers[who] + " PASSWORD {}")
+            conn.execute(create.format(sql.Identifier(name), sql.Literal(passwords[who])))
+        # What an administrator does first: the search role (library.py makes it only when it is missing, which needs
+        # CREATEROLE), the loader's right to create tables in the schema, and the search role's use of the schema.
+        conn.execute(
+            "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'council_search') THEN "
+            "CREATE ROLE council_search NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE; "
+            "END IF; END $$"
+        )
+        on_schema = sql.SQL("GRANT CREATE, USAGE ON SCHEMA {} TO {}")
+        conn.execute(on_schema.format(sql.Identifier(schema), sql.Identifier(names["loader"])))
+        conn.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO council_search").format(sql.Identifier(schema)))
+        conn.execute(sql.SQL("GRANT council_search TO {}").format(sql.Identifier(names["web"])))
+        urls = {who: make_conninfo(database, user=name, password=passwords[who]) for who, name in names.items()}
+        yield urls, schema
+    finally:
+        for name in names.values():
+            if conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (name,)).fetchone():
+                conn.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(name)))
+                conn.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(name)))
+
+
+def test_a_loader_and_a_service_role_run_it_without_a_superuser(roles):
+    urls, schema = roles
+    path = sql.SQL("SET search_path TO {}, public").format(sql.Identifier(schema))
+    with psycopg.connect(urls["loader"], autocommit=True) as loader:
+        loader.execute(path)
+        register_vector(loader)
+        load_library(loader, SYNCED)
+    with psycopg.connect(urls["web"], autocommit=True) as alone:
+        alone.execute(path)
+        # The role holds no rights of its own, not even the schema's USAGE, so it cannot even see the table.
         with pytest.raises((psycopg.errors.InsufficientPrivilege, psycopg.errors.UndefinedTable)):
             alone.execute("SELECT id FROM documents")
-    with make_pool(web, schema_of(db)) as pool:
+    with make_pool(urls["web"], schema) as pool:
         client = TestClient(create_app(pool, KEY))
         resident = client.get("/search", params={"q": DEPOT, "k": 10}).json()["results"]
         token = make_token(KEY, "cabinet-1", AUDIENCES["councillor"])

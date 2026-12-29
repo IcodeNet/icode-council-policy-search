@@ -81,15 +81,22 @@ Then `curl "http://127.0.0.1:8000/search?q=garden+waste"` searches as a resident
 
 **The demo runs as the server's superuser.** The tables have row-level security that applies even to their owner (`FORCE ROW LEVEL SECURITY`), and their only policies let the search role, `council_search`, read. So writing to them, as `library` and `ingest` do, needs a role that bypasses row-level security, and the demo uses the one `COUNCIL_DATABASE_URL` names for everything, the service included. Every search still runs inside `as_person`, as `council_search`, but any code path outside it would run with every power the superuser has. A council's deployment uses two roles, with two connection strings:
 
-- **The loader**, for `library` and `ingest`: a role that owns the tables and has `BYPASSRLS` (it may write past row-level security), and is never used by the service.
-- **The service**: a role that logs in and can do nothing but become the search role. An administrator creates both roles first (`council_search` as `library.py` describes it), then:
+- **The loader**, for `library` and `ingest`: a role with `BYPASSRLS` (it may write past row-level security) that owns the tables it creates, and is never used by the service.
+- **The service**: a role that logs in and can do nothing but become the search role, `council_search`.
 
-  ```sql
-  CREATE ROLE council_web LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '<in the secret store>';
-  GRANT council_search TO council_web;
-  ```
+`BYPASSRLS` alone does not let the loader create anything: since PostgreSQL 15 nobody but a schema's owner may create tables in it, `public` included, until they are granted it. Creating the pgvector extension and roles needs an administrator too. So an administrator runs this once, keeping both passwords in the council's secret store:
 
-  `NOINHERIT` means `council_web` holds none of `council_search`'s rights until it runs `SET ROLE council_search`, which `as_person` does for each request. `tests/test_locks.py` runs the service as such a role and checks that, on its own, it cannot read the tables. The service's `COUNCIL_DATABASE_URL` names `council_web`.
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE ROLE council_search NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+CREATE ROLE council_loader LOGIN BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '<from the secret store>';
+CREATE ROLE council_web LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '<from the secret store>';
+GRANT CREATE, USAGE ON SCHEMA public TO council_loader;  -- the loader may create the tables
+GRANT USAGE ON SCHEMA public TO council_search;          -- the search role may reach them
+GRANT council_search TO council_web;                     -- the service may become the search role
+```
+
+Then the loader runs `python -m council_policy_search.library` (and later the ingestion) with its own `COUNCIL_DATABASE_URL`. `library.py` creates `council_search` only when it is missing and grants it the schema's use; as the loader, which is not the schema's owner, that grant changes nothing (PostgreSQL warns), which is why the administrator grants it above. The service runs with a `COUNCIL_DATABASE_URL` that names `council_web`. `NOINHERIT` means `council_web` holds none of `council_search`'s rights until it runs `SET ROLE council_search`, which `as_person` does for each request. [`tests/test_locks.py`](tests/test_locks.py) does all of this in a schema of its own, with a password for each role: the loader loads the library, the service's role on its own cannot read the tables, and the service it runs serves residents and the cabinet correctly.
 
 ## Test it
 
