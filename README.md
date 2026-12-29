@@ -4,7 +4,7 @@ An [iCode.net](https://icode.net) portfolio project for **councils**.
 
 **The goal:** let residents, officers and councillors ask the council's own policies and committee papers a question in plain English, and get an answer that quotes the exact paragraph it comes from, from documents that person may see and nothing else, and show the council, with numbers it agreed before the build, that the search finds what it should, never leaks and never shows words that have since changed.
 
-**What it builds:** a search service and the evidence around it. The service is a FastAPI app (a web service in Python's FastAPI framework) over PostgreSQL with pgvector (vector search inside PostgreSQL). Each person signs in with a token from the council's identity provider, and every search runs with two locks: a permission filter inside the query, and PostgreSQL's row-level security (the database's own rule on which rows a person's session may read) behind it. The index is fed from two stores, the policy library on SharePoint and the committee system, with deletes and access taken away applied at once, and an alert when either store falls behind. Search is hybrid (meaning and words together) with a reranker, and every answer the model writes is checked in code before anyone sees it. Then an evidence pack: every judged question searched as its person, recorded with what it found, what leaked and what was stale, the council's numbers worked out from that record alone, and a handover note that says whether the council can sign.
+**What it builds:** a search service and the evidence around it. The service is a FastAPI app (a web service in Python's FastAPI framework) over PostgreSQL with pgvector (vector search inside PostgreSQL). Each person signs in with a token from the council's identity provider, and every search runs with two locks: a permission filter inside the query, and PostgreSQL's row-level security (the database's own rule on which rows a person's session may read) behind it. The index is fed from two stores, the policy library on SharePoint and the committee system, with deletes and access taken away applied at once, and an alert when either store falls behind. Search is hybrid (meaning and words together), with a reranker (a second model that reads the question and each candidate paragraph together and puts the best first), and every answer the model writes is checked in code before anyone sees it. Then an evidence pack: every question in the golden set (questions the council's officers wrote and judged for the paragraphs that answer them) searched as its person, recorded with what it found, what leaked and what was stale, the council's numbers worked out from that record alone, and a handover note that says whether the council can sign.
 
 **Why:** a search over a council's documents works in a demo and fails inside the council. It shows a resident a cabinet paper that the law lets the council keep private for a time. It answers from a policy that has changed. It misses a policy asked for by its reference number. And it cites words its paragraph does not contain. The demo's own score sees none of it. A council cannot switch on a search it cannot check, and this project is what turns a demo into a service the council can sign off.
 
@@ -79,6 +79,18 @@ uv run --with uvicorn==0.58.0 uvicorn council_policy_search.service:app_from_env
 
 Then `curl "http://127.0.0.1:8000/search?q=garden+waste"` searches as a resident. The service refuses to start without a key, or with one shorter than the HS256 signing method allows.
 
+**The demo runs as the server's superuser.** The tables have row-level security that applies even to their owner (`FORCE ROW LEVEL SECURITY`), and their only policies let the search role, `council_search`, read. So writing to them, as `library` and `ingest` do, needs a role that bypasses row-level security, and the demo uses the one `COUNCIL_DATABASE_URL` names for everything, the service included. Every search still runs inside `as_person`, as `council_search`, but any code path outside it would run with every power the superuser has. A council's deployment uses two roles, with two connection strings:
+
+- **The loader**, for `library` and `ingest`: a role that owns the tables and has `BYPASSRLS` (it may write past row-level security), and is never used by the service.
+- **The service**: a role that logs in and can do nothing but become the search role. An administrator creates both roles first (`council_search` as `library.py` describes it), then:
+
+  ```sql
+  CREATE ROLE council_web LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '<in the secret store>';
+  GRANT council_search TO council_web;
+  ```
+
+  `NOINHERIT` means `council_web` holds none of `council_search`'s rights until it runs `SET ROLE council_search`, which `as_person` does for each request. `tests/test_locks.py` runs the service as such a role and checks that, on its own, it cannot read the tables. The service's `COUNCIL_DATABASE_URL` names `council_web`.
+
 ## Test it
 
 ```sh
@@ -88,7 +100,7 @@ uv run mypy council_policy_search  # types, in strict mode
 uv run pytest                      # the tests, on the server COUNCIL_DATABASE_URL names
 ```
 
-The tests are the course's tests for each step of Module 8, with more in [`tests/test_changes.py`](tests/test_changes.py) for the changes below. Each course test catches a mistake the course plants on purpose, such as a sign-in header read as no header, a search run outside `as_person`, a cursor saved before its content, a citation to a paper that was not given, or a leak judged by the index's own rows. Without a server, the database tests skip, with the reason. [CI](.github/workflows/ci.yml) (continuous integration: the checks GitHub runs on every change) starts the same PostgreSQL image beside the tests, fails rather than skips if it is missing, runs the four commands and then the evidence pack.
+The tests are the course's tests for each step of Module 8, with more in [`tests/test_changes.py`](tests/test_changes.py) and [`tests/test_locks.py`](tests/test_locks.py) for the changes below. Each course test catches a mistake the course plants on purpose, such as a sign-in header read as no header, a search run outside `as_person`, a cursor saved before its content, a citation to a paper that was not given, or a leak judged by the index's own rows. Without a server, the database tests skip, with the reason. [CI](.github/workflows/ci.yml) (continuous integration: the checks GitHub runs on every change) starts the same PostgreSQL image beside the tests, fails rather than skips if it is missing, runs the four commands and then the evidence pack.
 
 ## What it does not cover
 
@@ -100,6 +112,7 @@ It is the search, the ingestion and the evidence a council signs. It is kept sma
 - **No queue, and no tombstones.** Pages are applied as they come, which is enough for two stores of this size; [course 4's step 4.3](https://github.com/IcodeNet/icode-course-fde-retrieval/blob/main/course/exercises/44/README.md) adds a queue in PostgreSQL. A withdrawn document is deleted from the index, so the index cannot say when it went. A full sync that stops part way starts again from its first page, which costs time on a large store.
 - **Current versions only.** An answer about an earlier version of a policy cannot be given; [course 4's step 6.2](https://github.com/IcodeNet/icode-course-fde-retrieval/blob/main/course/exercises/62/README.md) shows how to answer from a replaced version and say so.
 - **The checks prove quotes, not meaning.** A quote is in its paragraph, but the sentence around it may still say something the paragraph does not. That needs people, or a judge model checked against people, which is [course 5's](https://github.com/IcodeNet/icode-course-fde-evals) subject.
+- **One database role for everything in the demo.** The demo loads, ingests and serves as the server's superuser; a council's deployment uses the loader and service roles described under "Serve it over HTTP".
 - **No rate limit, audit log or health check** in front of the route. The council needs all three before it goes live.
 - **The CI database image is pinned by its tag**, `pgvector/pgvector:0.8.1-pg17`, not by its digest (the fingerprint of one exact build).
 
@@ -108,17 +121,20 @@ It is the search, the ingestion and the evidence a council signs. It is kept sma
 1. Agree your own criteria in the shape of [`criteria.json`](council_policy_search/data/criteria.json), with the people who will sign, before you build anything.
 2. Put your own audiences and groups in `library.py` (`AUDIENCES`) and `brief.py` (`AUDIENCES`), and map your directory's groups to them.
 3. Replace the recorded feeds with real connectors that meet the contract in `connector.py`, and the stand-ins with real models.
-4. Write your own golden set from the questions your residents and staff ask, judged by your officers, and run the evidence pack on your own server before anyone signs.
+4. Run the loader and the service as the two roles above, never as a superuser.
+5. Write your own golden set from the questions your residents and staff ask, judged by your officers, and run the evidence pack on your own server before anyone signs.
 
 Committee papers can hold personal and commercially confidential information. Agree with your data protection officer what the search may index, where the model runs and what it is sent. Never put real council data in this repository.
 
 ## Changes since the course
 
-The code is the course's solution for each step, with these changes, each tested in [`tests/test_changes.py`](tests/test_changes.py):
+The code is the course's solution for each step, with these changes, tested in [`tests/test_changes.py`](tests/test_changes.py) unless a line says otherwise:
 
 - **A full PostgreSQL server instead of PGlite.** The course runs its tests on PGlite, PostgreSQL inside Node.js, and skips the tests that need two sessions at once or real timings. Here the tests run on the server `COUNCIL_DATABASE_URL` names, so every test runs, and the evidence pack measures latency.
 - **One copy of the criteria checks.** The course's step 8.5 carries its own copy of step 8.1's `verdicts` and `sign_off`; here `evidence.py` uses `brief.py`'s.
-- **A service that runs from the environment.** `app_from_environment` builds the service from `COUNCIL_DATABASE_URL` and `COUNCIL_SIGNING_KEY`, for uvicorn, and refuses to start without a key or with one too short. `python -m council_policy_search.library` loads the library into the `public` schema once.
+- **A service that runs from the environment.** `app_from_environment` builds the service from `COUNCIL_DATABASE_URL` and `COUNCIL_SIGNING_KEY`, for uvicorn, and refuses to start without a key or with one too short. `python -m council_policy_search.library` loads the library into the `public` schema once; it changes the server's own tables, so it is run by hand, not by the tests.
+- **The evidence pack writes `cases.jsonl` in the current folder**, not beside the code, so that it never lands inside the installed package; `.gitignore` leaves it out of the repository.
+- **Tests of each lock on its own, and of the service's role**, in [`tests/test_locks.py`](tests/test_locks.py). The course tests the filter, row-level security and the token checks in its Modules 2 and 5; this project stands on its own, so it tests them here too.
 - **Shared parts without the course's sample data.** `models.py` and `stand_ins.py` are the course's `answers.py` and `search_store.py` without the sample passages and council of Modules 5 and 6.
 
 ## Where it fits
