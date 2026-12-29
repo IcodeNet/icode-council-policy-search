@@ -55,14 +55,32 @@ def test_a_freshness_under_a_minute_is_also_given_in_seconds():
     assert "| freshness_minutes/all | at most 60 | 0.5 (30 seconds) | met |" in note.splitlines()
 
 
-def _made(fresh):
+@pytest.mark.parametrize(("fresh", "text"), [(0.0005, "0.0005 (under 0.1 seconds)"), (0.0, "0 (0 seconds)")])
+def test_a_freshness_under_005_seconds_does_not_read_as_0_seconds(fresh, text):
+    records = [_made(fresh=fresh)]
+    note = evidence.handover_note(records, brief.verdicts(brief.load_criteria(), evidence.measure(records)))
+    assert f"| freshness_minutes/all | at most 60 | {text} | met |" in note.splitlines()
+
+
+def test_only_a_freshness_under_a_minute_gives_seconds():
+    # 5 minutes is under 60 but not under 1; recall@5 is under 1 but is not a freshness.
+    records = [_made(fresh=5.0, recall=0.9)]
+    note = evidence.handover_note(records, brief.verdicts(brief.load_criteria(), evidence.measure(records)))
+    rows = note.splitlines()
+    assert "| freshness_minutes/all | at most 60 | 5 | met |" in rows
+    recall = [row for row in rows if row.startswith("| recall_at_5/resident |")]
+    assert recall and "seconds" not in recall[0]
+    assert sum("seconds" in row for row in rows) == 0
+
+
+def _made(fresh, recall=1.0):
     return evidence.Recorded(
         id="X",
         audience="resident",
         question="q",
         found=(),
         relevant=("a#p1",),
-        recall_at_5=1.0,
+        recall_at_5=recall,
         reciprocal_rank=1.0,
         leaked_documents=(),
         stale_passages=(),
