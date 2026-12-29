@@ -216,7 +216,8 @@ def handover_note(records: Sequence[Recorded], report: Sequence[Verdict]) -> str
        ValueError("the cases must all be measured on one server").
     3. sign_off(report), then a blank line.
     4. A table: "| Criterion | Agreed | Measured | Verdict |", "|---|---|---|---|", and one row per verdict:
-       "| <key> | <at least|at most> <target> | <measured, or not measured> | <status> |", numbers by `number`.
+       "| <key> | <at least|at most> <target> | <measured, or not measured> | <status> |", numbers by `number`,
+       a measured one in the direction of its criterion (`number(measured, comparison)`).
        A freshness under a minute also gives its seconds, to 1 decimal place: "0.5 (30 seconds)"; one above 0 and
        under 0.05 seconds gives "under 0.1 seconds", not "0 seconds".
     5. When any record leaked: a blank line and "Leaked documents: <every one, sorted, each once, joined by ", ">."
@@ -242,7 +243,7 @@ def handover_note(records: Sequence[Recorded], report: Sequence[Verdict]) -> str
     ]
     for v in report:
         agreed = f"{WORDS[v.criterion.comparison]} {number(v.criterion.target)}"
-        measured = "not measured" if v.measured is None else number(v.measured)
+        measured = "not measured" if v.measured is None else number(v.measured, v.criterion.comparison)
         if v.criterion.metric == "freshness_minutes" and v.measured is not None and v.measured < 1:
             seconds = v.measured * 60
             # Under 0.05 seconds, 1 decimal place would read "0 seconds" for a freshness that is not 0.
