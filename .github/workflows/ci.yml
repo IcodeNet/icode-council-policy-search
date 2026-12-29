@@ -1,0 +1,51 @@
+# The search's CI workflow: every check, on every push and every pull request, against a real PostgreSQL server with
+# pgvector that the workflow starts beside the tests. Nothing calls a model, a store or the internet.
+name: CI
+on:
+  push:
+  pull_request:
+# The workflow's token may read the code and nothing else.
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    # A run that takes longer than this is stuck, not slow.
+    timeout-minutes: 10
+    services:
+      # The image course 4's `npm run database` starts: PostgreSQL 17 with pgvector 0.8.1. It is pinned by its tag;
+      # the tag names one pgvector release, and the README names the limit.
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg17
+        env:
+          # Only inside this one run's private network, which nothing outside the run can reach.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      COUNCIL_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
+    steps:
+      # Each action is pinned to a commit, so the code that runs cannot change under the same tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: '3.12'
+          # The uv release the course pins, so `uv sync --locked` reads uv.lock as it was written.
+          version: '0.14.0'
+      - name: Install exactly what uv.lock pins, and fail if it is out of date
+        run: uv sync --locked
+      - name: Lint and layout
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Types, in strict mode
+        run: uv run mypy council_policy_search
+      - name: Tests, on the server above (CI fails rather than skips when it is missing)
+        run: uv run pytest
+      - name: The evidence pack, end to end
+        run: uv run python -m council_policy_search.evidence
