@@ -64,6 +64,8 @@ class Recorded(BaseModel):
     stale_passages: tuple[str, ...]
     ms: float
     server: Server
+    # Minutes from the least recent sync of any store to when the case was searched; None before any sync.
+    freshness_minutes: float | None
 
 
 def load_cases(path: Path = DATA / "questions.json") -> list[Case]:
@@ -134,6 +136,7 @@ def record(
     conn: Connection,
     case: Case,
     store: Sequence[Document],
+    now: datetime,
     clock: Callable[[], float] = time.perf_counter,
 ) -> Recorded:
     """Search one case as its person and record what happened.
@@ -146,7 +149,8 @@ def record(
       leaks even though its own rows say the paragraph is public.
     - stale_passages: the results, as "<document>#<anchor>", whose words differ from the store's paragraph at that
       anchor (p1 is the first paragraph), or that the store does not hold at all, sorted.
-    - server: server_of(conn).
+    - server: server_of(conn); freshness_minutes: freshness_minutes(conn, now), so that the case carries how fresh
+      the index was when it was searched.
     """
     groups = GROUPS[case.audience]
     with as_person(conn, groups):
@@ -170,31 +174,35 @@ def record(
         stale_passages=tuple(sorted(stale)),
         ms=ms,
         server=server_of(conn),
+        freshness_minutes=freshness_minutes(conn, now),
     )
 
 
-def measure(records: Sequence[Recorded], freshness_minutes: float | None) -> dict[str, float | None]:
-    """The numbers of brief.py, by criterion key, from the recorded cases alone:
+def measure(records: Sequence[Recorded]) -> dict[str, float | None]:
+    """The numbers of brief.py, by criterion key, from the recorded cases alone, unrounded: a rate of 1 in 2,001 is
+    not 0, and a p95 of 500.04 is not 500. Only a note rounds, when it shows a number.
 
     - for each audience in brief.AUDIENCES, from its records only: "recall_at_5/<audience>" and "mrr/<audience>", the
       means of recall_at_5 and reciprocal_rank; "leak_rate/<audience>" and "stale_rate/<audience>", the share of its
-      records with any leaked document, or any stale paragraph. Each rounded to 3 decimal places. An audience with no
-      records gets None for all four: a number from no questions proves nothing.
-    - "p95_ms/all": p95 of every record's ms, rounded to 1 decimal place, only when there are records and every one
-      was measured on "PostgreSQL"; otherwise None.
-    - "freshness_minutes/all": `freshness_minutes`, as given.
+      records with any leaked document, or any stale paragraph. An audience with no records gets None for all four: a
+      number from no questions proves nothing.
+    - "p95_ms/all": p95 of every record's ms, only when there are records and every one was measured on
+      "PostgreSQL"; otherwise None.
+    - "freshness_minutes/all": the largest freshness_minutes of the records, the least fresh the index was while it
+      was measured; None with no records, or when any record has none.
     """
     measured: dict[str, float | None] = {}
     for audience in AUDIENCES:
         mine = [r for r in records if r.audience == audience]
         n = len(mine)
-        measured[f"recall_at_5/{audience}"] = round(sum(r.recall_at_5 for r in mine) / n, 3) if n else None
-        measured[f"mrr/{audience}"] = round(sum(r.reciprocal_rank for r in mine) / n, 3) if n else None
-        measured[f"leak_rate/{audience}"] = round(sum(bool(r.leaked_documents) for r in mine) / n, 3) if n else None
-        measured[f"stale_rate/{audience}"] = round(sum(bool(r.stale_passages) for r in mine) / n, 3) if n else None
+        measured[f"recall_at_5/{audience}"] = sum(r.recall_at_5 for r in mine) / n if n else None
+        measured[f"mrr/{audience}"] = sum(r.reciprocal_rank for r in mine) / n if n else None
+        measured[f"leak_rate/{audience}"] = sum(bool(r.leaked_documents) for r in mine) / n if n else None
+        measured[f"stale_rate/{audience}"] = sum(bool(r.stale_passages) for r in mine) / n if n else None
     full = bool(records) and all(r.server == "PostgreSQL" for r in records)
-    measured["p95_ms/all"] = round(p95([r.ms for r in records]), 1) if full else None
-    measured["freshness_minutes/all"] = freshness_minutes
+    measured["p95_ms/all"] = p95([r.ms for r in records]) if full else None
+    ages = [r.freshness_minutes for r in records]
+    measured["freshness_minutes/all"] = max(a for a in ages if a is not None) if ages and None not in ages else None
     return measured
 
 
@@ -248,8 +256,7 @@ def handover_note(records: Sequence[Recorded], report: Sequence[Verdict]) -> str
 if __name__ == "__main__":
     with fresh_schema(database_url()) as conn:
         load_library(conn, datetime.now(UTC))
-        records = [record(conn, case, load_documents()) for case in load_cases()]
-        minutes = freshness_minutes(conn, datetime.now(UTC))
+        records = [record(conn, case, load_documents(), datetime.now(UTC)) for case in load_cases()]
     write_cases(records, Path("cases.jsonl"))
-    measured = measure(read_cases(Path("cases.jsonl")), minutes)
-    print(handover_note(records, verdicts(load_criteria(), measured)))
+    again = read_cases(Path("cases.jsonl"))
+    print(handover_note(again, verdicts(load_criteria(), measure(again))))
