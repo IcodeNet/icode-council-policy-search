@@ -88,7 +88,14 @@ Then `curl "http://127.0.0.1:8000/search?q=garden+waste"` searches as a resident
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
-CREATE ROLE council_search NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+DO $$ BEGIN  -- the search role: made if missing (an earlier demo run may have made it), checked if not
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'council_search') THEN
+        CREATE ROLE council_search NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+    ELSIF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'council_search' AND (rolcanlogin OR rolinherit
+            OR rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole)) THEN
+        RAISE EXCEPTION 'council_search exists with powers it must not have: remove them, or drop the role';
+    END IF;
+END $$;
 CREATE ROLE council_loader LOGIN BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '<from the secret store>';
 CREATE ROLE council_web LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '<from the secret store>';
 GRANT CREATE, USAGE ON SCHEMA public TO council_loader;  -- the loader may create the tables
@@ -129,7 +136,7 @@ It is the search, the ingestion and the evidence a council signs. It is kept sma
 2. Put your own audiences and groups in `library.py` (`AUDIENCES`) and `brief.py` (`AUDIENCES`), and map your directory's groups to them.
 3. Replace the recorded feeds with real connectors that meet the contract in `connector.py`, and the stand-ins with real models.
 4. Run the loader and the service as the two roles above, never as a superuser.
-5. Write your own golden set from the questions your residents and staff ask, judged by your officers, and run the evidence pack on your own server before anyone signs. The evidence pack makes a schema of its own, loads the library into it and searches as `council_search`, so neither the loader nor `council_web` can run it: run it as an administrator, on a copy of the council's server, so that its latency is the server's own.
+5. Write your own golden set from the questions your residents and staff ask, judged by your officers, and run the evidence pack on your own server before anyone signs. The evidence pack makes a schema of its own, loads the library into it and searches as `council_search`, so neither the loader nor `council_web` can run it: run it as an administrator, on a copy of the council's server. Because it builds a fresh index and records new sync times, its latency and freshness describe that fresh copy, not the deployed index under its real load and sync schedule: before the council signs, check the deployed service too, with its own search times and step 8.3's freshness alerts on its real stores.
 
 Committee papers can hold personal and commercially confidential information. Agree with your data protection officer what the search may index, where the model runs and what it is sent. Never put real council data in this repository.
 
@@ -141,7 +148,7 @@ The code is the course's solution for each step, with these changes, tested in [
 - **One copy of the criteria checks.** The course's step 8.5 carries its own copy of step 8.1's `verdicts` and `sign_off`; here `evidence.py` uses `brief.py`'s.
 - **A service that runs from the environment.** `app_from_environment` builds the service from `COUNCIL_DATABASE_URL` and `COUNCIL_SIGNING_KEY`, for uvicorn, and refuses to start without a key or with one too short. `python -m council_policy_search.library` loads the library into the `public` schema once; it changes the server's own tables, so it is run by hand, not by the tests.
 - **The evidence pack writes `cases.jsonl` in the current folder**, not beside the code, so that it never lands inside the installed package; `.gitignore` leaves it out of the repository.
-- **Freshness under a minute is also given in seconds** in the handover note, as "0.5 (30 seconds)", because a fresh run's 0.001 minutes is hard to read.
+- **Freshness under a minute is also given in seconds** in the handover note (tested in `tests/test_changes.py`), as "0.5 (30 seconds)", because a fresh run's 0.001 minutes is hard to read.
 - **Tests of each lock on its own, and of the service's role**, in [`tests/test_locks.py`](tests/test_locks.py). The filter is tested in both branches of the hybrid query, with questions each branch would answer with a restricted paper if its filter were missing. The course tests the filter, row-level security and the token checks in its Modules 2 and 5; this project stands on its own, so it tests them here too.
 - **Shared parts without the course's sample data.** `models.py` and `stand_ins.py` are the course's `answers.py` and `search_store.py` without the sample passages and council of Modules 5 and 6.
 

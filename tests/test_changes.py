@@ -47,3 +47,26 @@ def test_the_service_from_the_environment_serves_the_public_schema(conn, databas
 def test_the_evidence_pack_uses_the_criteria_checks_of_step_8_1_itself():
     assert evidence.verdicts is brief.verdicts
     assert evidence.sign_off is brief.sign_off
+
+
+def test_a_freshness_under_a_minute_is_also_given_in_seconds():
+    records = [_made(fresh=0.5)]
+    note = evidence.handover_note(records, brief.verdicts(brief.load_criteria(), evidence.measure(records)))
+    assert "| freshness_minutes/all | at most 60 | 0.5 (30 seconds) | met |" in note.splitlines()
+
+
+def _made(fresh):
+    return evidence.Recorded(
+        id="X",
+        audience="resident",
+        question="q",
+        found=(),
+        relevant=("a#p1",),
+        recall_at_5=1.0,
+        reciprocal_rank=1.0,
+        leaked_documents=(),
+        stale_passages=(),
+        ms=10.0,
+        server="PostgreSQL",
+        freshness_minutes=fresh,
+    )

@@ -307,9 +307,3 @@ def test_freshness_is_the_least_recently_synced_store(conn):
 def test_freshness_counts_whole_days_too(conn):
     load_library(conn, SYNCED)
     assert freshness_minutes(conn, SYNCED + timedelta(days=1, minutes=5)) == pytest.approx(24 * 60 + 5)
-
-
-def test_a_freshness_under_a_minute_is_also_given_in_seconds():
-    records = [made(fresh=0.5)]
-    note = handover_note(records, verdicts(CRITERIA, measure(records)))
-    assert "| freshness_minutes/all | at most 60 | 0.5 (30 seconds) | met |" in note.splitlines()
